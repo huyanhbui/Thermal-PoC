@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+server/telemetry.db
+server/model.pkl
+server/settings.json
+agent/bin/
+agent/obj/
+publish/
+*.log

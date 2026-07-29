@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Thermal Auto-Balancer</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; font-family:"Segoe UI",sans-serif; background:#10141a; color:#e8edf2; }
+  header { padding:14px 24px; background:#171d26; display:flex; justify-content:space-between; align-items:center; }
+  h1 { font-size:18px; margin:0; }
+  .muted { color:#8a97a6; font-size:12px; }
+  main { padding:24px; display:grid; grid-template-columns: 1fr 320px; gap:24px; max-width:1100px; margin:auto; }
+  .map { position:relative; display:flex; gap:32px; align-items:center; min-height:260px; }
+  .gen { width:110px; padding:14px; text-align:center; border:1px dashed #445; border-radius:10px; }
+  .nodes { display:flex; gap:24px; flex:1; }
+  .node { flex:1; border-radius:12px; padding:16px; transition:background .8s; min-height:170px; position:relative; }
+  .node h2 { margin:0 0 8px; font-size:16px; }
+  .node .metric { font-size:13px; margin:2px 0; }
+  .badge { position:absolute; top:12px; right:12px; font-size:11px; padding:3px 8px; border-radius:10px; background:#0008; }
+  .badge.flagged { background:#c62828; animation:pulse 1s infinite alternate; }
+  .badge.stale { background:#555; }
+  @keyframes pulse { to { opacity:.55; } }
+  .dot { position:absolute; width:10px; height:10px; border-radius:50%; background:#4fc3f7; transition:left 1.2s linear, top 1.2s linear; z-index:5; }
+  .panel { background:#171d26; border-radius:12px; padding:16px; margin-bottom:20px; }
+  .panel h3 { margin:0 0 10px; font-size:14px; }
+  .row { display:flex; justify-content:space-between; font-size:13px; margin:4px 0; }
+  input[type=number] { width:70px; background:#0d1117; color:#e8edf2; border:1px solid #334; border-radius:6px; padding:4px; }
+  button, a.btn { background:#1f6feb; color:#fff; border:0; border-radius:6px; padding:6px 12px; cursor:pointer; font-size:13px; text-decoration:none; display:inline-block; }
+  #alerts { color:#ff8a80; font-size:13px; min-height:18px; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🌡️ Thermal-Aware Auto-Balancer — 2-Node PoC</h1>
+  <span class="muted" id="modelBadge">model: …</span>
+</header>
+<main>
+  <section>
+    <div class="map" id="map">
+      <div class="gen" id="gen">⚙️ Load<br>Generator<br><span class="muted" id="qlen">queue: 0</span></div>
+      <div class="nodes" id="nodes"></div>
+    </div>
+    <div id="alerts"></div>
+  </section>
+  <aside>
+    <div class="panel">
+      <h3>💚 Savings &amp; ESG</h3>
+      <div class="row"><span>Hot runtime avoided</span><b id="esgHours">–</b></div>
+      <div class="row"><span>Cooling energy saved</span><b id="esgKwh">–</b></div>
+      <div class="row"><span>Cost saved (USD)</span><b id="esgUsd">–</b></div>
+      <div class="row"><span>Cost saved (VND)</span><b id="esgVnd">–</b></div>
+      <div class="row"><span>CO₂ avoided</span><b id="esgCo2">–</b></div>
+      <p><a class="btn" href="/api/esg.csv">Export CSV</a></p>
+    </div>
+    <div class="panel">
+      <h3>⚠️ Alert threshold</h3>
+      <div class="row">
+        <span>Orchestrate at (°C)</span>
+        <span><input type="number" id="thresh" min="40" max="100" step="1">
+        <button onclick="saveThreshold()">Save</button></span>
+      </div>
+      <p class="muted">Nodes predicted to exceed this within 3 minutes stop receiving new jobs.</p>
+    </div>
+  </aside>
+</main>
+<script>
+const seen = {};          // node -> last dispatched count (for dot animation)
+let threshEdited = false;
+document.getElementById('thresh').addEventListener('input', () => threshEdited = true);
+
+function tempColor(t) {
+  if (t == null) return '#2c3440';
+  const clamped = Math.min(Math.max(t, 35), 90);
+  const hue = 120 - (clamped - 35) * (120 / 55);   // 35°C=green(120) → 90°C=red(0)
+  return `hsl(${hue} 65% 30%)`;
+}
+function fmt(v, unit, d=1) { return v == null ? 'n/a' : v.toFixed(d) + unit; }
+
+function render(s) {
+  document.getElementById('modelBadge').textContent =
+    'model: ' + (s.model_loaded ? 'Random Forest' : 'fallback (not trained yet)');
+  document.getElementById('qlen').textContent = 'queue: ' + s.queue_len;
+  const wrap = document.getElementById('nodes');
+  const alerts = [];
+  for (const n of s.nodes) {
+    let el = document.getElementById('node-' + n.name);
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'node'; el.id = 'node-' + n.name;
+      el.innerHTML = `<span class="badge"></span><h2></h2>
+        <div class="metric" data-k="cpu"></div><div class="metric" data-k="gpu"></div>
+        <div class="metric" data-k="util"></div><div class="metric" data-k="pow"></div>
+        <div class="metric" data-k="pred"></div><div class="metric" data-k="jobs"></div>`;
+      wrap.appendChild(el);
+    }
+    el.style.background = tempColor(n.cpu_temp);
+    el.querySelector('h2').textContent = '🖥️ ' + n.name;
+    const badge = el.querySelector('.badge');
+    badge.textContent = n.stale ? 'OFFLINE?' : (n.flagged ? 'AT RISK' : 'OK');
+    badge.className = 'badge' + (n.stale ? ' stale' : (n.flagged ? ' flagged' : ''));
+    el.querySelector('[data-k=cpu]').textContent  = 'CPU temp: ' + fmt(n.cpu_temp, '°C');
+    el.querySelector('[data-k=gpu]').textContent  = 'GPU temp: ' + fmt(n.gpu_temp, '°C');
+    el.querySelector('[data-k=util]').textContent = 'CPU util: ' + fmt(n.cpu_util, '%', 0);
+    el.querySelector('[data-k=pow]').textContent  = 'Power: ' + fmt(n.power_w, ' W');
+    el.querySelector('[data-k=pred]').textContent = 'Forecast 3min max: ' + fmt(n.predicted_max, '°C');
+    el.querySelector('[data-k=jobs]').textContent = 'Jobs received: ' + n.dispatched;
+    if (n.flagged) alerts.push(`⚠️ ${n.name}: predicted ${fmt(n.predicted_max,'°C')} ≥ ${s.threshold_c}°C — new work diverted`);
+    if (seen[n.name] !== undefined && n.dispatched > seen[n.name] && !n.stale) animateDot(el);
+    seen[n.name] = n.dispatched;
+  }
+  document.getElementById('alerts').textContent = alerts.join('   ');
+  const t = document.getElementById('thresh');
+  if (!threshEdited) t.value = s.threshold_c;
+  document.getElementById('esgHours').textContent = fmt(s.esg.hot_hours_avoided, ' h', 2);
+  document.getElementById('esgKwh').textContent = fmt(s.esg.kwh_saved, ' kWh', 3);
+  document.getElementById('esgUsd').textContent = '$' + s.esg.usd_saved.toFixed(4);
+  document.getElementById('esgVnd').textContent = s.esg.vnd_saved.toFixed(0) + ' ₫';
+  document.getElementById('esgCo2').textContent = fmt(s.esg.co2_kg, ' kg', 3);
+}
+
+function animateDot(targetEl) {
+  const map = document.getElementById('map');
+  const gen = document.getElementById('gen').getBoundingClientRect();
+  const tgt = targetEl.getBoundingClientRect();
+  const box = map.getBoundingClientRect();
+  const dot = document.createElement('div');
+  dot.className = 'dot';
+  dot.style.left = (gen.right - box.left - 8) + 'px';
+  dot.style.top  = (gen.top + gen.height/2 - box.top) + 'px';
+  map.appendChild(dot);
+  requestAnimationFrame(() => {
+    dot.style.left = (tgt.left - box.left + tgt.width/2) + 'px';
+    dot.style.top  = (tgt.top - box.top + tgt.height/2) + 'px';
+  });
+  setTimeout(() => dot.remove(), 1400);
+}
+
+async function saveThreshold() {
+  const v = parseFloat(document.getElementById('thresh').value);
+  const r = await fetch('/api/settings', {method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({threshold_c: v})});
+  if (r.ok) threshEdited = false;
+  else alert('Threshold must be between 40 and 100 °C');
+}
+
+function connect() {
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = e => render(JSON.parse(e.data));
+  ws.onclose = () => setTimeout(connect, 2000);   // auto-reconnect
+}
+connect();
+</script>
+</body>
+</html>
