@@ -85,26 +85,26 @@ node is cleared and starts receiving jobs again.
 
 ```
  Computer 2 (or local)                       Computer 1
- ┌───────────────────┐                       ┌──────────────────────────────────┐
- │  NodeAgent.exe     │                       │  server.py (FastAPI, port 8000)   │
- │                    │  POST /ingest         │                                    │
- │  SensorReader ─────┼──── every 2s ────────►│  /ingest ─► store.py (SQLite)      │
+ ┌────────────────────┐                        ┌───────────────────────────────────┐
+ │  NodeAgent.exe     │                        │  server.py (FastAPI, port 8000)   │
+ │                    │  POST /ingest          │                                   │
+ │  SensorReader ─────┼──── every 2s ────────► │  /ingest ─► store.py (SQLite)     │
  │  (LibreHardwareMon)│  {node,cpu_temp,...}   │                  │                │
- │                    │                       │                  ▼                │
- │                    │                       │        features.py (build_features)│
- │                    │                       │                  │                │
- │                    │                       │                  ▼                │
- │                    │                       │   forecaster.py (predict_max_temp) │
- │                    │                       │        model.pkl or linear fallback│
- │                    │                       │                  │                │
- │                    │                       │                  ▼                │
- │                    │                       │   run_forecast_cycle: flag/clear   │
- │                    │                       │                  │                │
- │                    │                       │                  ▼                │
- │  JobRunner ◄────────┼──── every 1s ─────────┤   balancer.py (next_job / 204)     │
- │  (burn CPU N secs) │  GET /jobs/next        │                                    │
- │                    │  200 job | 204 none    │   dashboard.html ◄── WebSocket /ws │
- └───────────────────┘                       └──────────────────────────────────┘
+ │                    │                        │                  ▼                │
+ │                    │                        │        features.py (build_features│
+ │                    │                        │                  │                │
+ │                    │                        │                  ▼                │
+ │                    │                        │   forecaster.py (predict_max_temp)│
+ │                    │                        │        model.pkl or linear fallbac│
+ │                    │                        │                  │                │
+ │                    │                        │                  ▼                │
+ │                    │                        │   run_forecast_cycle: flag/clear  │
+ │                    │                        │                  │                │
+ │                    │                        │                  ▼                │
+ │  JobRunner ◄───────┼──── every 1s ───────── ┤   balancer.py (next_job / 204)    │
+ │  (burn CPU N secs) │  GET /jobs/next        │                                   │
+ │                    │  200 job | 204 none    │   dashboard.html ◄── WebSocket/ws │
+ └────────────────────┘                        └───────────────────────────────────┘
 ```
 
 Every arrow into Computer 1 is initiated *by* Computer 2 (outbound HTTP

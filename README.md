@@ -32,6 +32,21 @@ Windows agent that reports sensors and executes jobs.
 
 ## Setup on Computer 1
 
+You'll run the server and the agent in **two separate terminal windows**
+that both stay open at the same time — the server keeps serving the
+dashboard while the agent keeps reporting sensors and running jobs. Keep
+that in mind throughout: whenever a step below says "server terminal" or
+"agent terminal", it means one of these two windows.
+
+> **Pasting multi-flag PowerShell commands:** if a command below has
+> several `-flag value` pairs and your terminal wraps/pastes it across
+> multiple lines, PowerShell may run each line as a separate command and
+> fail with `The term '...' is not recognized`. Either paste the whole
+> command as one single line, or use the provided `.ps1` script instead
+> of typing the raw command.
+
+**Terminal 1 (server):**
+
 ```powershell
 cd server
 python -m venv .venv
@@ -39,48 +54,59 @@ python -m venv .venv
 ```
 
 Open the firewall (once, **as Administrator**) so Computer 2 can reach the
-server:
+server — run this from the repo root:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\open_firewall.ps1
 ```
 
-Start the server (from `server/`, with the venv active or by calling the
-venv's python directly):
+(Skip this if you're only testing locally on one machine — `localhost`
+doesn't need the firewall opened.)
+
+Activate the venv and start the server:
 
 ```powershell
+cd server
+.\.venv\Scripts\Activate.ps1
 python server.py
 ```
 
-It listens on port 8000 and serves the dashboard at `/`. Find this
-machine's LAN IP with:
+You should see `Uvicorn running on http://0.0.0.0:8000`. Leave this
+terminal running. It listens on port 8000 and serves the dashboard at
+`/`. Find this machine's LAN IP with:
 
 ```powershell
 ipconfig
 ```
 
 — look for "IPv4 Address" under your active adapter (Wi-Fi or Ethernet).
+(Only needed if a second computer will connect — for a local-only test,
+`http://localhost:8000` is enough.)
 
-`publish/` is not checked into git, so you need to build it once. From the
-repo root, this publishes a self-contained, single-file agent exe to
+**Building the agent:**
+
+`publish/` is not checked into git, so you need to build it once. From
+the repo root, this publishes a self-contained, single-file agent exe to
 `publish\NodeAgent\`:
 
 ```powershell
-cd agent
-dotnet publish -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o ..\publish\NodeAgent
+powershell -ExecutionPolicy Bypass -File scripts\publish_agent.ps1
 ```
 
 This is the exact folder you'll copy to Computer 2 in the next section.
 
-If you also want a local agent on this same machine, run the published
-exe (it will prompt for Administrator via UAC — accept it):
+**Terminal 2 (agent)** — if you also want a local agent on this same
+machine, run the published exe (it will prompt for Administrator via
+UAC — accept it):
 
 ```powershell
-publish\NodeAgent\NodeAgent.exe
+E:\code\thermal-project\publish\NodeAgent\NodeAgent.exe
 ```
 
 `publish\NodeAgent\config.json` already points at `http://localhost:8000`
 with `nodeName: "Node-A"`, so no editing is needed for a local agent.
+Leave this terminal running too — closing it stops that node's
+telemetry and job execution.
 
 ## Setup on Computer 2
 
@@ -103,18 +129,19 @@ The forecaster works out of the box with a rough linear-trend fallback,
 but for real predictions it needs a trained model. This is a one-time
 step (unless you change hardware):
 
-1. Stop the normal server if it's running (Ctrl+C).
-2. With **both agents already running** (so the server has nodes to
-   record), start calibration mode:
+1. In the **server terminal**, stop the normal server (Ctrl+C).
+2. With the **agent terminal already running** (so the server has a node
+   to record — repeat for Node-B too if you have a second computer set
+   up), start calibration mode from the server terminal:
    ```powershell
    python server.py --calibrate
    ```
    This cycles each node through idle -> light load -> heavy load ->
-   cooldown phases (~11 minutes per node, ~22 minutes total for two
-   nodes) while recording telemetry. The normal job generator and
-   forecaster are off during this — it's purely a recording session.
-   Watch the console/`server.log` for `[CALIBRATE] finished.` to know
-   it's done.
+   cooldown phases (~11 minutes per node). If you only have Node-A
+   running, it'll calibrate Node-A and skip/wait on Node-B — that's
+   expected, just let it finish Node-A. Watch the console/`server.log`
+   for `[CALIBRATE] finished.` to know it's done. Don't close either
+   terminal while this runs.
 3. Train the model:
    ```powershell
    python train_model.py
