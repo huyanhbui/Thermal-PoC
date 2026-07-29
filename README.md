@@ -32,6 +32,21 @@ Windows agent that reports sensors and executes jobs.
 
 ## Setup on Computer 1
 
+A fresh PowerShell window opens at your user folder (e.g. `C:\Users\you`),
+not the project folder — every command below is written relative to the
+repo root, so **`cd` into the cloned repo first**, in every new terminal
+you open:
+
+```powershell
+cd C:\path\to\Thermal-PoC
+```
+
+(Replace with wherever you cloned it — e.g. `cd E:\code\thermal-project`.)
+If a command below fails with "cannot find path" or "term not recognized
+... verify path is correct", the most common cause is being in the wrong
+directory — run `pwd` to check where you are, then `cd` back to the repo
+root.
+
 You'll run the server and the agent in **two separate terminal windows**
 that both stay open at the same time — the server keeps serving the
 dashboard while the agent keeps reporting sensors and running jobs. Keep
@@ -95,12 +110,14 @@ powershell -ExecutionPolicy Bypass -File scripts\publish_agent.ps1
 
 This is the exact folder you'll copy to Computer 2 in the next section.
 
-**Terminal 2 (agent)** — if you also want a local agent on this same
-machine, run the published exe (it will prompt for Administrator via
-UAC — accept it):
+**Terminal 2 (agent)** — open a new terminal window (remember: it also
+starts at `C:\Users\you`, so `cd` into the repo root again first). If you
+also want a local agent on this same machine, run the published exe (it
+will prompt for Administrator via UAC — accept it):
 
 ```powershell
-E:\code\thermal-project\publish\NodeAgent\NodeAgent.exe
+cd C:\path\to\Thermal-PoC
+.\publish\NodeAgent\NodeAgent.exe
 ```
 
 `publish\NodeAgent\config.json` already points at `http://localhost:8000`
