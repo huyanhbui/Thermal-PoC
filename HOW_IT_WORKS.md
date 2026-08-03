@@ -25,6 +25,19 @@ exist until you build it: `cd agent; dotnet publish -c Release -r win-x64
 --self-contained -p:PublishSingleFile=true -o ..\publish\NodeAgent` (see
 README.md's Computer 1 setup) — that's what you then copy to Computer 2.
 
+The dashboard is the other thing that gets built. It's a React app in
+`web/`; `npm run build` compiles it to plain HTML/CSS/JS in
+`server/static/dist/`, which is gitignored the same way `publish/` is, so it
+doesn't exist until you run `scripts\build_web.ps1`. `server.py` mounts that
+directory at `/static` and serves its `index.html` at `/`. If the build is
+missing, `GET /` returns a plain-text message telling you to run it rather
+than a stack trace — the agent endpoints keep working regardless.
+
+Node.js is needed for that build and *only* for that build, on Computer 1
+only. Once `dist/` exists the server is just serving static files, so
+Computer 2 never needs Node — it loads the dashboard over the network like
+any other web page.
+
 ### Stage 2 — Collect
 
 `agent/SensorReader.cs` opens LibreHardwareMonitor (`_computer.Open()`,
@@ -103,12 +116,27 @@ node is cleared and starts receiving jobs again.
  │                    │                        │                  ▼                │
  │  JobRunner ◄───────┼──── every 1s ───────── ┤   balancer.py (next_job / 204)    │
  │  (burn CPU N secs) │  GET /jobs/next        │                                   │
- │                    │  200 job | 204 none    │   dashboard.html ◄── WebSocket/ws │
+ │                    │  200 job | 204 none    │   static/dist/ ◄── WS /ws + /api  │
  └────────────────────┘                        └───────────────────────────────────┘
 ```
 
 Every arrow into Computer 1 is initiated *by* Computer 2 (outbound HTTP
 from the agent). Nothing ever connects from the server to the agent.
+
+The browser is a third, independent client, and it only ever reads:
+
+| What the dashboard calls | When | For |
+|---|---|---|
+| `WS /ws` | pushed every 2s | current state: temps, forecasts, flags, queue, ESG |
+| `GET /api/history?window_s=` | once on load, again after a reconnect | back-fills the chart with past samples per node (60-3600s, 422 outside) |
+| `POST /api/settings` | when you change the threshold | persists it via `settings.py` |
+| `GET /api/esg.csv` | when you click Download CSV | the ESG figures as a file |
+
+The websocket carries only *current* state, which is why the chart needs
+`/api/history` to have anything to draw on page load; after that the client
+appends each 2s tick itself and trims to the window rather than re-polling.
+Closing the browser changes nothing — forecasting and job dispatch run in the
+server's background loops whether anyone is watching or not.
 
 ## 3. Why pull-based jobs
 
@@ -155,14 +183,26 @@ Defaults in `esg_config.json`:
 The live numbers are in the dashboard's ESG panel and downloadable as CSV
 from `GET /api/esg.csv`.
 
+**The two don't use the same units, on purpose.** `esg.py` and the CSV always
+report the base units above — hours, kWh, USD, kg. A few minutes of demo
+produces values like `0.00042` kWh in those units, which reads as noise. So
+the dashboard rescales each figure to two significant figures in whichever
+unit lands in a readable range — `420 mWh`, `300 mg`, `1.5 min` — and shows
+`<0.01 ¢` rather than a string of zeros when a cost is below the smallest
+unit anyone transacts in. Same number, different presentation: if the panel
+says `415 mWh` the CSV will say `0.000415`. The CSV is the one to quote.
+
 ## 5. Debugging table
 
 | Symptom | Check |
 |---|---|
-| Dashboard shows no nodes | Agent console / `agent.log`: `[TELEMETRY] send failed` -> wrong `serverUrl` in `config.json`, or firewall (rerun `scripts/open_firewall.ps1` as Administrator on Computer 1), or server not running |
-| CPU temp is `n/a` | Agent not run as Administrator (UAC prompt must be accepted — see `app.manifest`'s `requireAdministrator`), or antivirus blocked the LibreHardwareMonitor kernel driver |
-| Node shows `OFFLINE?` | Agent stopped or network dropped; the dashboard marks a node stale once its last sample is more than 10s old (`STALE_AFTER_S` in `server.py`) |
-| "fallback (not trained yet)" badge | No `model.pkl` next to `server.py` — run calibration (`python server.py --calibrate`) then `python train_model.py`, then restart `python server.py` |
+| Dashboard says "the dashboard has not been built yet" | `server/static/dist/` is missing — run `scripts\build_web.ps1` on Computer 1. The server is otherwise fine; agents keep reporting through it |
+| Dashboard says "No agents reporting" | Agent console / `agent.log`: `[TELEMETRY] send failed` -> wrong `serverUrl` in `config.json`, or firewall (rerun `scripts/open_firewall.ps1` as Administrator on Computer 1), or server not running |
+| CPU temp shows `—` (or `n/a` in the agent's own console) | Agent not run as Administrator (UAC prompt must be accepted — see `app.manifest`'s `requireAdministrator`), or antivirus blocked the LibreHardwareMonitor kernel driver |
+| Node card says `NO SIGNAL` | Agent stopped or network dropped; the dashboard marks a node stale once its last sample is more than 10s old (`STALE_AFTER_S` in `server.py`). The card also reports how long ago its last reading was |
+| Node card says `WARMING UP` | Normal for the first ~30s of a node's life — `build_features` has too little history to forecast yet. It clears itself |
+| Red "Disconnected" banner across the top | The browser lost the websocket, i.e. the server process stopped or the network dropped. It retries every 2s and recovers on its own; the values below it are frozen, not current, and are dimmed to say so |
+| "Linear-trend fallback — model not trained" badge | No `model.pkl` next to `server.py` — run calibration (`python server.py --calibrate`) then `python train_model.py`, then restart `python server.py` |
 | Node never gets flagged | Threshold too high for your hardware (try 60-65°C for laptops, adjustable live in the dashboard, 40-100°C range), or not enough history yet — `build_features` needs at least 5 samples spanning 30s before a node can be forecast at all |
 | Jobs not migrating | Check `server/server.log` for `[FORECAST]` (predicted temp vs threshold, flag/clear decisions) and `[BALANCER]` lines (job dispatch, flag state changes) — together they're the full decision trail for why a job went where it went |
 

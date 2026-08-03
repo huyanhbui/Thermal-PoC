@@ -7,6 +7,8 @@ server/settings.json
 agent/bin/
 agent/obj/
 publish/
+web/node_modules/
+server/static/dist/
 *.log
 
 

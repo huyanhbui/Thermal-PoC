@@ -8,8 +8,20 @@ server (ingest, forecasting, job balancing, dashboard); each machine
 (including optionally the server's own) runs a small self-contained
 Windows agent that reports sensors and executes jobs.
 
-> `[ SCREENSHOT: dashboard.html showing two node cards, one OK one AT RISK,
-> plus the ESG panel — placeholder, take one after your first live run ]`
+![Dashboard showing Node-A flagged AT RISK with its forecast above the
+threshold line, and Node-B nominal and still receiving
+work.](docs/dashboard-at-risk.jpg)
+
+The moment the whole thing exists for: Node-A is **at 64.2 °C, still under
+the 68 °C limit** — but it is forecast to reach **76.1 °C within three
+minutes**, so it has already stopped receiving jobs and they are going to
+Node-B instead. The dashed line in the shaded band on the right is that
+forecast; the band is the next three minutes, which have not happened yet.
+
+> Captured on a simulated telemetry feed on one machine, before calibration —
+> which is why the model badge reads "linear-trend fallback". After you run
+> `train_model.py` it reads "Random Forest". Retake this after your first real
+> two-machine run if you want your own numbers in it.
 
 ## Contents
 
@@ -23,11 +35,15 @@ Windows agent that reports sensors and executes jobs.
 
 ## Prerequisites
 
-- **Computer 1** (runs the server): Windows 10/11, Python 3.11+, .NET 8 SDK
-  (only needed if you want to rebuild the agent yourself — the published
-  exe in `publish/NodeAgent/` is self-contained and doesn't need it).
+- **Computer 1** (runs the server): Windows 10/11, Python 3.11+, and
+  Node.js 20 or newer — Node is used **once, to build the dashboard**
+  (see "Building the dashboard" below), never to run it. Also .NET 8 SDK,
+  but only if you want to rebuild the agent yourself — the published exe in
+  `publish/NodeAgent/` is self-contained and doesn't need it.
 - **Computer 2** (runs an agent only): Windows 10/11, nothing else — the
-  published agent bundles its own .NET runtime.
+  published agent bundles its own .NET runtime. **Do not install Node.js or
+  Python on Computer 2.** It runs `NodeAgent.exe` and nothing else; the
+  dashboard is served to it over the network like any other web page.
 - Both computers on the same Wi-Fi/LAN, able to reach each other.
 
 ## Setup on Computer 1
@@ -67,6 +83,25 @@ cd server
 python -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 ```
+
+**Building the dashboard**
+
+The dashboard is a React app that lives in `web/`. The server serves its
+compiled output from `server/static/dist/`, which isn't checked into git —
+so build it once, from the repo root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build_web.ps1
+```
+
+That runs `npm ci` then `npm run build` inside `web/`, and takes about a
+minute the first time (seconds after that). Rerun it only if you change
+something under `web/`; you don't need it to start the demo again.
+
+This is the only step that uses Node.js, and it only ever runs on
+Computer 1. If you skip it, the server still starts and the agents still
+work, but `http://localhost:8000` will tell you the dashboard hasn't been
+built rather than loading.
 
 Open the firewall (once, **as Administrator**) so Computer 2 can reach the
 server — run this from the repo root:
@@ -193,9 +228,9 @@ cd server
 python -m pytest tests/ -v
 ```
 
-All 32 tests should pass — they cover the store, feature builder, ESG
+All 36 tests should pass — they cover the store, feature builder, ESG
 math, settings, forecaster, balancer, calibration and the FastAPI server
-itself.
+itself. They don't need the dashboard to have been built.
 
 ## Debugging
 

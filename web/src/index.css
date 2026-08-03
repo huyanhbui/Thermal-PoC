@@ -1,0 +1,157 @@
+/* Self-hosted, bundled at build time. Nothing here reaches the network at
+   runtime -- the demo LAN has no guaranteed internet. Archivo ships weight and
+   width on one variable file (`standard`), which is what lets the status plates
+   set expanded without loading a second family. */
+@import "@fontsource-variable/archivo/standard.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/600.css";
+@import "tailwindcss";
+
+@theme {
+  /* ---- Surfaces -------------------------------------------------------
+     Panel sits only 1.16:1 off the deck, which a washed-out projector will
+     flatten completely -- so panels are separated by --color-rule (2.44:1),
+     never by tone alone. */
+  --color-deck: #0e1620;
+  --color-panel: #182430;
+  --color-track: #22303d; /* meter track / inset wells */
+  --color-grid: #2b3b4a; /* chart gridlines: 1.37:1, deliberately recessive */
+  --color-rule: #4e6076; /* structural borders: 2.44:1, survives projection */
+
+  /* ---- Ink (measured on --color-panel) -------------------------------- */
+  --color-ink: #eaf1f8; /* 13.82:1 */
+  --color-ink-2: #a7bace; /*  7.92:1 */
+  --color-ink-3: #7c91a6; /*  4.84:1 -- axis labels still clear body contrast */
+
+  /* ---- Series: node identity, chart only ------------------------------
+     Validated with dataviz validate_palette.js, --mode dark --pairs all,
+     surface #182430: CVD ΔE 17.2, normal-vision ΔE 19.2, both in band,
+     both >= 3:1. Identity is never colour alone -- every series is also
+     direct-labelled and legended. */
+  --color-node-a: #438ae1;
+  --color-node-b: #00a17a;
+  --color-node-c: #7d5be6;
+  --color-node-d: #687c02;
+
+  /* ---- Status: reserved, never used for series identity ---------------
+     Sits ΔE 26-34 from both series colours, so an alert can never be
+     mistaken for a node. Always shipped with a word, never colour alone. */
+  --color-closing: #f5a524; /* 7.71:1 -- forecast within CLOSING_C of limit */
+  --color-risk: #ff6b4a; /*  5.59:1 -- flagged, work diverted */
+
+  /* ---- Type -----------------------------------------------------------
+     Two roles, as the brief asks: Archivo carries language, Plex Mono
+     carries every live numeral. Mono is what makes "no jitter on tick"
+     structural rather than dependent on a tnum table being present. */
+  --font-ui: "Archivo Variable", system-ui, sans-serif;
+  --font-num: "IBM Plex Mono", ui-monospace, monospace;
+
+  /* Modular scale, ratio 1.26 off a 15px body: 12 15 19 24 30 38 76 */
+  --text-micro: 0.75rem;
+  --text-body: 0.9375rem;
+  --text-lede: 1.1875rem;
+  --text-metric: 1.5rem;
+  --text-plate: 1.875rem;
+  --text-figure: 2.375rem;
+  /* Tops out at the scale's 4.75rem on a large screen, but steps down on a
+     narrow card rather than forcing the layout wider than the viewport. */
+  --text-hero: clamp(3rem, 5.5vw, 4.75rem);
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  body {
+    background: var(--color-deck);
+    color: var(--color-ink);
+    font-family: var(--font-ui);
+    font-size: var(--text-body);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Every live numeral is tabular. The dataviz skill exempts large standalone
+     figures from this; that rule assumes a static number, and this one
+     repaints every 2s -- horizontal jitter on a projector is the worse
+     defect. See the brief, section 4.8. */
+  .num {
+    font-family: var(--font-num);
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
+  }
+
+  /* Status plates and node names use Archivo's width axis. */
+  .plate {
+    font-family: var(--font-ui);
+    font-variation-settings: "wdth" 112, "wght" 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  /* Short section labels only. Never units -- uppercasing turns mWh into
+     MWH and mg into MG, which are different quantities. */
+  .eyebrow {
+    font-size: var(--text-micro);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--color-ink-3);
+    font-variation-settings: "wght" 600;
+  }
+
+  .unit {
+    font-size: var(--text-micro);
+    color: var(--color-ink-3);
+    font-variation-settings: "wght" 500;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+    border-radius: 2px;
+  }
+}
+
+/* ---- Motion -----------------------------------------------------------
+   The whole motion budget is spent on one event: a node crossing the
+   threshold. It fires once on the transition and then holds a loud but
+   completely static state -- a five-minute demo should not have anything
+   pulsing in the corner of the room. */
+@keyframes plate-in {
+  from {
+    opacity: 0;
+    transform: translateY(-0.35rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes risk-flash {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--color-risk) 85%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 1.4rem transparent;
+  }
+}
+
+.animate-risk {
+  animation:
+    risk-flash 900ms ease-out 1,
+    plate-in 320ms ease-out 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-risk {
+    animation: none;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

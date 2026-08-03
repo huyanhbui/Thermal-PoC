@@ -1,4 +1,5 @@
 import os
+import time
 os.environ["POC_NO_BACKGROUND"] = "1"
 from fastapi.testclient import TestClient
 from server import (ACTIVE_WINDOW_S, STALE_AFTER_S, active_nodes, build_state_payload,
@@ -114,3 +115,67 @@ def test_ghost_node_from_old_session_excluded_from_active_state(tmp_path):
 
     preds = run_forecast_cycle(state, now)
     assert "Node-Old" not in preds and "Node-Fresh" in preds
+
+# --- GET /api/history -------------------------------------------------------
+# Unlike the tests above, these go through the live endpoint, which reads
+# time.time() itself -- so their samples are posted relative to real wall clock
+# rather than the synthetic 0.0-based timeline used elsewhere in this file.
+
+def test_history_returns_projected_samples_for_active_nodes(tmp_path):
+    state = make_test_state(tmp_path)
+    client = TestClient(create_app(state))
+    now = time.time()
+    post_ramp(client, "Node-A", now - 95.0, 60.0, slope_per_min=0.0)
+
+    r = client.get("/api/history")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["window_s"] == 900              # documented default
+    assert list(body["nodes"]) == ["Node-A"]
+
+    samples = body["nodes"]["Node-A"]
+    assert len(samples) == 10
+    # Projected, not raw rows: no `node` column leaks through.
+    assert set(samples[0]) == {"ts", "cpu_temp", "gpu_temp", "cpu_util", "power_w"}
+    assert samples[0]["ts"] < samples[-1]["ts"]  # ascending, chart-ready
+    assert samples[-1]["cpu_temp"] == 60.0
+    assert samples[-1]["gpu_temp"] is None       # nulls survive as nulls
+
+def test_history_rejects_window_outside_range(tmp_path):
+    client = TestClient(create_app(make_test_state(tmp_path)))
+    assert client.get("/api/history", params={"window_s": 59}).status_code == 422
+    assert client.get("/api/history", params={"window_s": 3601}).status_code == 422
+    assert client.get("/api/history", params={"window_s": 60}).status_code == 200
+    assert client.get("/api/history", params={"window_s": 3600}).status_code == 200
+
+def test_history_window_excludes_older_samples(tmp_path):
+    # Node-Quiet last reported ~5 minutes ago: still active (well inside
+    # ACTIVE_WINDOW_S) so it keeps its entry, but a narrow window catches
+    # none of its samples. The key must still be present, with an empty list --
+    # "this node has nothing to plot" is not the same as "this node is gone".
+    state = make_test_state(tmp_path)
+    client = TestClient(create_app(state))
+    now = time.time()
+    post_ramp(client, "Node-Quiet", now - 400.0, 50.0, slope_per_min=0.0)
+
+    wide = client.get("/api/history", params={"window_s": 900}).json()
+    assert len(wide["nodes"]["Node-Quiet"]) == 10
+    narrow = client.get("/api/history", params={"window_s": 60}).json()
+    assert narrow["nodes"]["Node-Quiet"] == []
+
+def test_history_excludes_ghost_node_from_old_session(tmp_path):
+    # Mirrors test_ghost_node_from_old_session_excluded_from_active_state.
+    # The window here (3600s) is deliberately wider than ACTIVE_WINDOW_S, so
+    # the ghost's sample falls inside the requested time range -- it must be
+    # excluded because the node is inactive, not because the window missed it.
+    state = make_test_state(tmp_path)
+    client = TestClient(create_app(state))
+    now = time.time()
+    client.post("/ingest", json={"node": "Node-Old",
+                                 "ts": now - ACTIVE_WINDOW_S - 60.0,
+                                 "cpu_temp": 30.0, "gpu_temp": None,
+                                 "cpu_util": 5.0, "power_w": 10.0})
+    post_ramp(client, "Node-Fresh", now - 90.0, 60.0, slope_per_min=0.0)
+
+    nodes = client.get("/api/history", params={"window_s": 3600}).json()["nodes"]
+    assert "Node-Fresh" in nodes and "Node-Old" not in nodes

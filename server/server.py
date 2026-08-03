@@ -10,8 +10,9 @@ import os
 import time
 from dataclasses import dataclass
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from balancer import LoadBalancer
@@ -34,6 +35,27 @@ ACTIVE_WINDOW_S = 900.0 # nodes with no sample in this long are dropped entirely
                         # (forecasting, throttle temps, dashboard) rather than
                         # just marked stale -- avoids ghost nodes from an old
                         # telemetry.db session
+
+DIST_DIR = os.path.join(os.path.dirname(__file__), "static", "dist")
+BUILD_FIRST_MSG = """\
+Thermal Auto-Balancer -- the dashboard has not been built yet.
+
+The UI is compiled from web/ into server/static/dist/, which does not exist
+on this machine. Build it once, from the repo root:
+
+    powershell -ExecutionPolicy Bypass -File scripts\\build_web.ps1
+
+or equivalently:
+
+    cd web
+    npm ci
+    npm run build
+
+Then reload this page. This needs Node.js 20+ on this machine only.
+
+The server itself is running normally: the agents' /ingest and /jobs/next
+endpoints and the /api/state JSON are unaffected by this.
+"""
 
 @dataclass
 class AppState:
@@ -172,6 +194,20 @@ def create_app(state):
     def api_state():
         return build_state_payload(state, time.time())
 
+    @app.get("/api/history")
+    def api_history(window_s: int = Query(900, ge=60, le=3600)):
+        """Past samples per active node, so the dashboard's chart has something
+        to draw on page load. The WebSocket only carries current state, so the
+        client fetches this once on mount and appends live ticks after that."""
+        now = time.time()
+        nodes = {}
+        for node in sorted(active_nodes(state, now)):
+            nodes[node] = [{"ts": s["ts"], "cpu_temp": s["cpu_temp"],
+                            "gpu_temp": s["gpu_temp"], "cpu_util": s["cpu_util"],
+                            "power_w": s["power_w"]}
+                           for s in state.store.recent(node, window_s, now)]
+        return {"window_s": window_s, "nodes": nodes}
+
     @app.post("/api/settings")
     def api_settings(body: SettingsBody):
         state.settings.set_threshold(body.threshold_c)
@@ -188,9 +224,17 @@ def create_app(state):
                         headers={"Content-Disposition":
                                  "attachment; filename=esg_report.csv"})
 
+    # check_dir=False: dist/ is a gitignored build artifact and is absent on a
+    # clean checkout, where StaticFiles would otherwise raise at construction
+    # time and take every test with it.
+    app.mount("/static", StaticFiles(directory=DIST_DIR, check_dir=False),
+              name="static")
+
     @app.get("/")
     def index():
-        path = os.path.join(os.path.dirname(__file__), "static", "dashboard.html")
+        path = os.path.join(DIST_DIR, "index.html")
+        if not os.path.exists(path):
+            return PlainTextResponse(BUILD_FIRST_MSG, status_code=503)
         return FileResponse(path)
 
     @app.websocket("/ws")
